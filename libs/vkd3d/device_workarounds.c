@@ -234,6 +234,8 @@ struct vkd3d_shader_quirk_meta
 };
 
 static const struct vkd3d_shader_quirk_hash ue4_hashes[] = {
+    /* Operation Lovecraft: 32x1x1 compute group with explicit WaveSize(32). */
+    { NULL, 0xbdc0f293c54b96b9ull, VKD3D_SHADER_QUIRK_CLAMP_WAVE_SIZE_TO_THREAD_GROUP32 },
     { NULL, 0x08a323ee81c1e393ull, VKD3D_SHADER_QUIRK_FORCE_EXPLICIT_LOD_IN_CONTROL_FLOW },
     { NULL, 0x75dcbd76ee898815ull, VKD3D_SHADER_QUIRK_FORCE_EXPLICIT_LOD_IN_CONTROL_FLOW },
     { NULL, 0x6c37b5a66059b751ull, VKD3D_SHADER_QUIRK_FORCE_EXPLICIT_LOD_IN_CONTROL_FLOW },
