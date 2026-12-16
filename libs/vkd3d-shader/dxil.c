@@ -1514,6 +1514,13 @@ int vkd3d_shader_compile_dxil(const struct vkd3d_shader_code *dxbc,
         return ret;
     }
 
+    /* Dirt Town: fail this vertex pipeline cleanly instead of faulting during conversion. */
+    if (is_dxil && shader_interface_info->stage == VK_SHADER_STAGE_VERTEX_BIT && hash == 0x4e21538cbd5a96aeull)
+    {
+        WARN("Rejecting Dirt Town vertex shader 4e21538cbd5a96ae before DXIL conversion.\n");
+        return VKD3D_ERROR_INVALID_SHADER;
+    }
+
     dxil_spv_begin_thread_allocator_context();
 
     vkd3d_shader_dump_shader(hash, dxbc, is_dxil ? "dxil" : "dxbc");
