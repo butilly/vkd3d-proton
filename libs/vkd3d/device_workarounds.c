@@ -602,6 +602,10 @@ static const struct vkd3d_shader_quirk_info elden_ring_quirks = {
     elden_ring_hashes, ARRAY_SIZE(elden_ring_hashes), 0,
 };
 
+static const struct vkd3d_shader_quirk_info zero_company_quirks = {
+    NULL, 0, VKD3D_SHADER_QUIRK_CLAMP_WAVE_SIZE_TO_THREAD_GROUP32,
+};
+
 static const struct vkd3d_shader_quirk_info half_sword_quirks = {
     NULL, 0, VKD3D_SHADER_QUIRK_CLAMP_WAVE_SIZE_TO_THREAD_GROUP32,
 };
@@ -720,6 +724,8 @@ static const struct vkd3d_shader_quirk_meta application_shader_quirks[] = {
     { VKD3D_STRING_COMPARE_EXACT, "DD2.exe", &dd2_quirks },
     /* Elden Ring (1245620) */
     { VKD3D_STRING_COMPARE_APPID, "1245620", &elden_ring_quirks },
+    /* STAR WARS Zero Company (2075800) */
+    { VKD3D_STRING_COMPARE_EXACT, "SWZeroCompany.exe", &zero_company_quirks },
     /* Half Sword (2397300) */
     { VKD3D_STRING_COMPARE_EXACT, "HalfSwordUE5-Win64-Shipping.exe", &half_sword_quirks },
     /* ACE COMBAT 8 (2288340) */
