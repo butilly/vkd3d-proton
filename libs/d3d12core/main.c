@@ -417,7 +417,10 @@ static HRESULT d3d12_get_adapter(IDXGIAdapter **dxgi_adapter, IUnknown *adapter)
                 goto done;
             }
             if (!memcmp(&luid, &desc.AdapterLuid, sizeof(luid)))
+            {
+                INFO("Matched DXCore adapter to DXGI adapter %u by LUID.\n", i);
                 goto done;
+            }
             IDXGIAdapter_Release(*dxgi_adapter);
         }
         ERR("Adapter with luid %#lx:%#lx not found.\n", luid.HighPart, luid.LowPart);
