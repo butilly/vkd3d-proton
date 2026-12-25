@@ -34,7 +34,8 @@ enum vkd3d_application_feature_override
     VKD3D_APPLICATION_FEATURE_RDNA1_COMPATIBILITY = 1 << 5,
     VKD3D_APPLICATION_FEATURE_ASSUMES_STRICT_BYTE_ADDRESS_WRAP = 1 << 6,
     VKD3D_APPLICATION_FEATURE_BROKEN_WAVE128_REQUESTS = 1 << 7,
-    VKD3D_APPLICATION_FEATURE_REQUIRES_MIN16_DENORMS = 1 << 8
+    VKD3D_APPLICATION_FEATURE_REQUIRES_MIN16_DENORMS = 1 << 8,
+    VKD3D_APPLICATION_FEATURE_DXR_REQUIRES_RECURSION = 1 << 9
 };
 
 static enum vkd3d_application_feature_override vkd3d_application_feature_override;
@@ -113,7 +114,8 @@ static const struct vkd3d_instance_application_meta application_override[] = {
     { VKD3D_STRING_COMPARE_EXACT, "Dead Space.exe", VKD3D_CONFIG_FLAG_STATIC(FORCE_DEDICATED_IMAGE_ALLOCATION) },
     /* Witcher 3 (2023) (292030). Misses ALLOW_REBUILD when querying for RTAS sizes. */
     { VKD3D_STRING_COMPARE_EXACT, "witcher3.exe", VKD3D_CONFIG_FLAG_INIT_STATIC(
-            .DISABLE_SIMULTANEOUS_UAV_COMPRESSION = 1, .RTAS_ALLOW_BLAS_REBUILD_SIZES = 1) },
+            .DISABLE_SIMULTANEOUS_UAV_COMPRESSION = 1, .RTAS_ALLOW_BLAS_REBUILD_SIZES = 1),
+            VKD3D_CONFIG_FLAGS_NONE, VKD3D_APPLICATION_FEATURE_DXR_REQUIRES_RECURSION },
     /* Age of Wonders 4 (1669000). Extremely stuttery performance with ReBAR. */
     { VKD3D_STRING_COMPARE_EXACT, "AOW4.exe", VKD3D_CONFIG_FLAG_STATIC(NO_UPLOAD_HVV) },
     /* Red Dead Redemption (2668510). Inconsistent performance with ReBAR at cutscenes of the game. */
@@ -1019,6 +1021,15 @@ static bool d3d12_device_is_steam_deck_or_frame(const struct d3d12_device *devic
 
 void d3d12_device_caps_override_application(struct d3d12_device *device)
 {
+    /* A forced FL 12_2 can expose DXR even when no TraceRay call is possible. */
+    if ((vkd3d_application_feature_override & VKD3D_APPLICATION_FEATURE_DXR_REQUIRES_RECURSION) &&
+            !device->device_info.ray_tracing_pipeline_properties.maxRayRecursionDepth &&
+            device->d3d12_caps.options5.RaytracingTier != D3D12_RAYTRACING_TIER_NOT_SUPPORTED)
+    {
+        WARN("Hiding DXR because maxRayRecursionDepth is zero.\n");
+        device->d3d12_caps.options5.RaytracingTier = D3D12_RAYTRACING_TIER_NOT_SUPPORTED;
+    }
+
     /* Some games rely on certain features to be exposed before they let the primary feature
      * be exposed. */
     if (vkd3d_application_feature_override & VKD3D_APPLICATION_FEATURE_NO_DEFAULT_DXR_ON_DECK_AND_FRAME)
