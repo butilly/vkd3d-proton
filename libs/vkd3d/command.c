@@ -25338,8 +25338,9 @@ unlock:
 static void d3d12_command_queue_execute(struct d3d12_command_queue *command_queue,
         const struct d3d12_command_queue_submission_execute *exec,
         VkCommandBufferSubmitInfo *transition_cmd,
-        const VkSemaphoreSubmitInfo *transition_semaphore)
+        const VkSemaphoreSubmitInfo *transition_semaphore, uint64_t *submit_ns)
 {
+    uint64_t submit_start;
     const struct vkd3d_vk_device_procs *vk_procs = &command_queue->device->vk_procs;
     struct vkd3d_queue *vkd3d_queue = command_queue->vkd3d_queue;
     struct vkd3d_waiting_fence_submission_info *submission_info;
@@ -25572,6 +25573,7 @@ static void d3d12_command_queue_execute(struct d3d12_command_queue *command_queu
          * in a submit is not a fallback submit. */
         assert(!is_last || command_queue->serializing_semaphore || !fallback);
 
+        submit_start = vkd3d_get_current_time_ns();
         if (fallback)
         {
             VkQueue vk_fallback_queue;
@@ -25593,6 +25595,7 @@ static void d3d12_command_queue_execute(struct d3d12_command_queue *command_queu
         {
             ERR("Failed to submit queue(s), vr %d.\n", vr);
         }
+        *submit_ns += vkd3d_get_current_time_ns() - submit_start;
 
         if (is_first)
             d3d12_command_queue_finalize_waits(command_queue, vr);
@@ -26211,6 +26214,11 @@ static bool d3d12_command_queue_exec_submit_needs_fallback_queue(
 
 static void *d3d12_command_queue_submission_worker_main(void *userdata)
 {
+    /* Worker-local host wall time, including blocking, without GPU queries or extra sync. */
+    uint64_t window_start = vkd3d_get_current_time_ns(), start, end;
+    uint64_t execute_ns = 0, submit_ns = 0, callback_ns = 0, wait_ns = 0, signal_ns = 0, other_ns = 0;
+    unsigned int executes = 0, callbacks = 0, buffers = 0;
+    size_t peak_pending = 0;
     struct d3d12_command_queue_submission submission;
     struct d3d12_command_queue_transition_pool pool;
     struct vkd3d_queue_timeline_trace_cookie cookie;
@@ -26237,10 +26245,12 @@ static void *d3d12_command_queue_submission_worker_main(void *userdata)
             pthread_cond_wait(&queue->queue_cond, &queue->queue_lock);
 
         queue->submissions_count--;
+        peak_pending = max(peak_pending, queue->submissions_count);
         submission = queue->submissions[0];
         memmove(queue->submissions, queue->submissions + 1, queue->submissions_count * sizeof(submission));
         pthread_mutex_unlock(&queue->queue_lock);
 
+        start = vkd3d_get_current_time_ns();
         if (submission.type != VKD3D_SUBMISSION_BIND_SPARSE)
             d3d12_command_queue_flush_bind_sparse(queue);
 
@@ -26280,6 +26290,8 @@ static void *d3d12_command_queue_submission_worker_main(void *userdata)
             break;
 
         case VKD3D_SUBMISSION_EXECUTE:
+            executes++;
+            buffers += submission.execute.cmd_count;
             VKD3D_REGION_BEGIN(queue_execute);
             cookie = vkd3d_queue_timeline_trace_register_generic_region(&queue->device->queue_timeline_trace, "EXECUTE");
 
@@ -26301,7 +26313,7 @@ static void *d3d12_command_queue_submission_worker_main(void *userdata)
                     &transition_cmd.commandBuffer,
                     &transition_semaphore.value);
 
-            d3d12_command_queue_execute(queue, &submission.execute, &transition_cmd, &transition_semaphore);
+            d3d12_command_queue_execute(queue, &submission.execute, &transition_cmd, &transition_semaphore, &submit_ns);
 
             /* command_queue_execute takes ownership of the
              * outstanding_submission_counters and queue_timeline_indices allocations.
@@ -26368,6 +26380,28 @@ static void *d3d12_command_queue_submission_worker_main(void *userdata)
 
         vkd3d_atomic_uint32_decrement(&queue->inflight_submissions, vkd3d_memory_order_release);
         vkd3d_queue_timeline_trace_complete_execute(&queue->device->queue_timeline_trace, &queue->fence_worker, cookie);
+
+        end = vkd3d_get_current_time_ns();
+        switch (submission.type)
+        {
+            case VKD3D_SUBMISSION_EXECUTE: execute_ns += end - start; break;
+            case VKD3D_SUBMISSION_QUEUE_USING_CALLBACK: callbacks++; callback_ns += end - start; break;
+            case VKD3D_SUBMISSION_WAIT: wait_ns += end - start; break;
+            case VKD3D_SUBMISSION_SIGNAL: signal_ns += end - start; break;
+            default: other_ns += end - start; break;
+        }
+        if (end - window_start >= 5000000000ull)
+        {
+            INFO("Queue host %p type=%u window=%.1f ms exec=%u buffers=%u callbacks=%u peak_pending=%zu "
+                    "ms execute=%.2f including_submit=%.2f callback=%.2f wait=%.2f signal=%.2f other=%.2f.\n",
+                    (void *)queue, (unsigned int)queue->desc.Type, (end - window_start) * 1e-6,
+                    executes, buffers, callbacks, peak_pending, execute_ns * 1e-6, submit_ns * 1e-6, callback_ns * 1e-6,
+                    wait_ns * 1e-6, signal_ns * 1e-6, other_ns * 1e-6);
+            window_start = end;
+            execute_ns = submit_ns = callback_ns = wait_ns = signal_ns = other_ns = 0;
+            executes = callbacks = buffers = 0;
+            peak_pending = 0;
+        }
     }
 
 cleanup:
