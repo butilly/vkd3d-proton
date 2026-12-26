@@ -325,6 +325,10 @@ static const struct vkd3d_shader_quirk_info heap_robustness_quirks = {
     NULL, 0, VKD3D_SHADER_QUIRK_DESCRIPTOR_HEAP_ROBUSTNESS,
 };
 
+static const struct vkd3d_shader_quirk_info mh_wilds_quirks = {
+    NULL, 0, VKD3D_SHADER_QUIRK_DESCRIPTOR_HEAP_ROBUSTNESS | VKD3D_SHADER_QUIRK_CLAMP_WAVE_SIZE_TO_THREAD_GROUP32,
+};
+
 static const struct vkd3d_shader_quirk_info forza6_quirks = {
     NULL, 0,
     /* Tons of OOB access in RT, even for sampler heap.
@@ -664,7 +668,7 @@ static const struct vkd3d_shader_quirk_meta application_shader_quirks[] = {
      * This hasn't been confirmed to be a game bug or indirect vkd3d-proton bug,
      * but it's plausible enough to be caused by SKIP_NULL_SPARSE that we can justify this hack
      * until a proper fix is in place. */
-    { VKD3D_STRING_COMPARE_EXACT, "MonsterHunterWilds.exe", &heap_robustness_quirks },
+    { VKD3D_STRING_COMPARE_EXACT, "MonsterHunterWilds.exe", &mh_wilds_quirks },
     /* Satisfactory (526870). */
     { VKD3D_STRING_COMPARE_EXACT, "FactoryGameSteam-Win64-Shipping.exe", &satisfactory_quirks },
     { VKD3D_STRING_COMPARE_EXACT, "FactoryGameEGS-Win64-Shipping.exe", &satisfactory_quirks },
