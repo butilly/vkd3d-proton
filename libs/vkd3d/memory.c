@@ -240,7 +240,7 @@ static bool vkd3d_memory_transfer_queue_wait_semaphore(struct vkd3d_memory_trans
         wait_info.pSemaphores = &queue->vk_semaphore;
         wait_info.pValues = &wait_value;
 
-        vr = VK_CALL(vkWaitSemaphores(queue->device->vk_device, &wait_info, timeout));
+        vr = (gn_WaitSemaphores(vk_procs, __func__, queue->device->vk_device, &wait_info, timeout));
         if (vr == VK_SUCCESS)
             new_value = wait_value;
     }
@@ -455,7 +455,7 @@ static HRESULT vkd3d_memory_transfer_queue_flush_locked(struct vkd3d_memory_tran
     submit_info.signalSemaphoreInfoCount = ARRAY_SIZE(signal_semaphore_infos);
     submit_info.pSignalSemaphoreInfos = signal_semaphore_infos;
 
-    vr = VK_CALL(vkQueueSubmit2(vk_queue, 1, &submit_info, VK_NULL_HANDLE));
+    vr = (gn_QueueSubmit2(vk_procs, __func__, vk_queue, 1, &submit_info, VK_NULL_HANDLE));
     vkd3d_queue_release(queue->vkd3d_queue);
 
     VKD3D_DEVICE_REPORT_FAULT_AND_BREADCRUMB_IF(queue->device, vr == VK_ERROR_DEVICE_LOST, vr);

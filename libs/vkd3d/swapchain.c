@@ -23,6 +23,242 @@
 #endif
 #include "vkd3d_private.h"
 #include "vkd3d_timestamp_profiler.h"
+/* A submit returning does not imply that its signals have reached the GPU.
+ * Record entry and return separately, without polling driver-owned objects. */
+struct gn_event
+{
+    const char *op, *site;
+    uint64_t serial, start, id;
+    VkQueue queue;
+    unsigned int tid, commands, count;
+    VkResult result;
+    struct { char kind; VkSemaphore sem; uint64_t value; } deps[8];
+};
+
+static pthread_mutex_t gn_lock = PTHREAD_MUTEX_INITIALIZER;
+static struct gn_event gn_pending[64], gn_history[32];
+static uint64_t gn_serial, gn_returns, gn_present_time, gn_dumped;
+static uint32_t gn_enabled;
+
+static void gn_add(struct gn_event *e, char kind, VkSemaphore sem, uint64_t value)
+{
+    unsigned int n = e->count++;
+    if (n < ARRAY_SIZE(e->deps))
+    {
+        e->deps[n].kind = kind;
+        e->deps[n].sem = sem;
+        e->deps[n].value = value;
+    }
+}
+
+static unsigned int gn_begin(struct gn_event *e, const char *op, const char *site, bool present)
+{
+    unsigned int i;
+    e->site = site;
+    e->op = op;
+    e->tid = vkd3d_get_current_thread_id();
+    e->start = vkd3d_get_current_time_ns();
+    pthread_mutex_lock(&gn_lock);
+    e->serial = ++gn_serial;
+    if (present)
+        gn_present_time = e->start;
+    for (i = 0; i < ARRAY_SIZE(gn_pending); i++)
+        if (!gn_pending[i].serial)
+        {
+            gn_pending[i] = *e;
+            break;
+        }
+    pthread_mutex_unlock(&gn_lock);
+    return i;
+}
+
+static VkResult gn_end(unsigned int slot, VkResult vr)
+{
+    if (slot < ARRAY_SIZE(gn_pending))
+    {
+        pthread_mutex_lock(&gn_lock);
+        gn_pending[slot].result = vr;
+        gn_history[gn_returns++ % ARRAY_SIZE(gn_history)] = gn_pending[slot];
+        gn_pending[slot].serial = 0;
+        pthread_mutex_unlock(&gn_lock);
+    }
+    return vr;
+}
+
+VkResult gn_QueueSubmit2(const struct vkd3d_vk_device_procs *p, const char *site,
+        VkQueue queue, uint32_t count, const VkSubmitInfo2 *infos, VkFence fence)
+{
+    struct gn_event e = {0};
+    unsigned int slot;
+    uint32_t i, j;
+
+    if (!vkd3d_atomic_uint32_load_explicit(&gn_enabled, vkd3d_memory_order_relaxed))
+        return p->vkQueueSubmit2(queue, count, infos, fence);
+    e.queue = queue;
+    for (i = 0; i < count; i++)
+    {
+        const VkSubmitInfo2 *s = &infos[i];
+        e.commands += s->commandBufferInfoCount;
+        for (j = 0; j < s->waitSemaphoreInfoCount; j++)
+            gn_add(&e, 'W', s->pWaitSemaphoreInfos[j].semaphore, s->pWaitSemaphoreInfos[j].value);
+        for (j = 0; j < s->signalSemaphoreInfoCount; j++)
+            gn_add(&e, 'S', s->pSignalSemaphoreInfos[j].semaphore, s->pSignalSemaphoreInfos[j].value);
+    }
+    slot = gn_begin(&e, "QueueSubmit2", site, false);
+    return gn_end(slot, p->vkQueueSubmit2(queue, count, infos, fence));
+}
+
+VkResult gn_WaitSemaphores(const struct vkd3d_vk_device_procs *p, const char *site,
+        VkDevice device, const VkSemaphoreWaitInfo *info, uint64_t timeout)
+{
+    struct gn_event e = {0};
+    unsigned int slot;
+    uint32_t i;
+
+    if (!vkd3d_atomic_uint32_load_explicit(&gn_enabled, vkd3d_memory_order_relaxed))
+        return p->vkWaitSemaphores(device, info, timeout);
+    for (i = 0; i < info->semaphoreCount; i++)
+        gn_add(&e, 'W', info->pSemaphores[i], info->pValues[i]);
+    slot = gn_begin(&e, "WaitSemaphores", site, false);
+    return gn_end(slot, p->vkWaitSemaphores(device, info, timeout));
+}
+
+VkResult gn_QueuePresentKHR(const struct vkd3d_vk_device_procs *p, const char *site,
+        VkQueue queue, const VkPresentInfoKHR *info)
+{
+    struct gn_event e = {0};
+    unsigned int slot;
+    uint32_t i;
+
+    if (!vkd3d_atomic_uint32_load_explicit(&gn_enabled, vkd3d_memory_order_relaxed))
+        return p->vkQueuePresentKHR(queue, info);
+    e.queue = queue;
+    for (i = 0; i < info->waitSemaphoreCount; i++)
+        gn_add(&e, 'W', info->pWaitSemaphores[i], 0);
+    slot = gn_begin(&e, "QueuePresentKHR", site, true);
+    return gn_end(slot, p->vkQueuePresentKHR(queue, info));
+}
+
+VkResult gn_WaitForPresentKHR(const struct vkd3d_vk_device_procs *p, const char *site,
+        VkDevice device, VkSwapchainKHR chain, uint64_t id, uint64_t timeout)
+{
+    struct gn_event e = {0};
+    unsigned int slot;
+
+    if (!vkd3d_atomic_uint32_load_explicit(&gn_enabled, vkd3d_memory_order_relaxed))
+        return p->vkWaitForPresentKHR(device, chain, id, timeout);
+    e.id = id;
+    slot = gn_begin(&e, "WaitForPresentKHR", site, false);
+    return gn_end(slot, p->vkWaitForPresentKHR(device, chain, id, timeout));
+}
+
+VkResult gn_WaitForPresent2KHR(const struct vkd3d_vk_device_procs *p, const char *site,
+        VkDevice device, VkSwapchainKHR chain, const VkPresentWait2InfoKHR *info)
+{
+    struct gn_event e = {0};
+    unsigned int slot;
+
+    if (!vkd3d_atomic_uint32_load_explicit(&gn_enabled, vkd3d_memory_order_relaxed))
+        return p->vkWaitForPresent2KHR(device, chain, info);
+    e.id = info->presentId;
+    slot = gn_begin(&e, "WaitForPresent2KHR", site, false);
+    return gn_end(slot, p->vkWaitForPresent2KHR(device, chain, info));
+}
+
+VkResult gn_AcquireNextImageKHR(const struct vkd3d_vk_device_procs *p, const char *site,
+        VkDevice device, VkSwapchainKHR chain, uint64_t timeout, VkSemaphore sem, VkFence fence, uint32_t *index)
+{
+    struct gn_event e = {0};
+    unsigned int slot;
+
+    if (!vkd3d_atomic_uint32_load_explicit(&gn_enabled, vkd3d_memory_order_relaxed))
+        return p->vkAcquireNextImageKHR(device, chain, timeout, sem, fence, index);
+    gn_add(&e, 'S', sem, 0);
+    slot = gn_begin(&e, "AcquireNextImageKHR", site, false);
+    return gn_end(slot, p->vkAcquireNextImageKHR(device, chain, timeout, sem, fence, index));
+}
+
+VkResult gn_WaitForFences(const struct vkd3d_vk_device_procs *p, const char *site,
+        VkDevice device, uint32_t count, const VkFence *fences, VkBool32 all, uint64_t timeout)
+{
+    struct gn_event e = {0};
+    unsigned int slot;
+
+    if (!vkd3d_atomic_uint32_load_explicit(&gn_enabled, vkd3d_memory_order_relaxed))
+        return p->vkWaitForFences(device, count, fences, all, timeout);
+    if (count) e.id = (uint64_t)(uintptr_t)fences[0];
+    slot = gn_begin(&e, "WaitForFences", site, false);
+    return gn_end(slot, p->vkWaitForFences(device, count, fences, all, timeout));
+}
+
+VkResult gn_QueueWaitIdle(const struct vkd3d_vk_device_procs *p, const char *site,
+        VkQueue queue)
+{
+    struct gn_event e = {0};
+    unsigned int slot;
+
+    if (!vkd3d_atomic_uint32_load_explicit(&gn_enabled, vkd3d_memory_order_relaxed))
+        return p->vkQueueWaitIdle(queue);
+    e.queue = queue;
+    slot = gn_begin(&e, "QueueWaitIdle", site, false);
+    return gn_end(slot, p->vkQueueWaitIdle(queue));
+}
+
+static void *gn_watch(void *arg)
+{
+    struct gn_event snapshot[ARRAY_SIZE(gn_history) + ARRAY_SIZE(gn_pending)];
+    unsigned int i, j, count, returned;
+    uint64_t now;
+
+    INFO("GN-sync: vkd3d queue monitor active.\n");
+    for (;;)
+    {
+#ifdef _WIN32
+        Sleep(250);
+#else
+        struct timespec delay = {0, 250000000};
+        nanosleep(&delay, NULL);
+#endif
+        if (vkd3d_atomic_uint32_load_explicit((uint32_t *)arg, vkd3d_memory_order_relaxed))
+            break;
+
+        pthread_mutex_lock(&gn_lock);
+        now = vkd3d_get_current_time_ns();
+        if (gn_present_time == gn_dumped || now < gn_present_time + 3000000000ull)
+        {
+            pthread_mutex_unlock(&gn_lock);
+            continue;
+        }
+        gn_dumped = gn_present_time;
+        count = 0;
+        for (i = 0; i < ARRAY_SIZE(gn_history); i++)
+        {
+            const struct gn_event *e = &gn_history[(gn_returns + i) % ARRAY_SIZE(gn_history)];
+            if (e->serial)
+                snapshot[count++] = *e;
+        }
+        returned = count;
+        for (i = 0; i < ARRAY_SIZE(gn_pending); i++)
+            if (gn_pending[i].serial)
+                snapshot[count++] = gn_pending[i];
+        pthread_mutex_unlock(&gn_lock);
+
+        INFO("GN-sync: no present for 3s, returned=%u pending=%u.\n", returned, count - returned);
+        for (i = 0; i < count; i++)
+        {
+            const struct gn_event *e = &snapshot[i];
+            INFO("GN-sync: #%"PRIu64" %s %s %s tid=%x queue=%p age_ms=%"PRIu64
+                    " cmds=%u id=%"PRIu64" deps=%u result=%d (returned only).\n",
+                    e->serial, i < returned ? "returned" : "pending", e->op, e->site,
+                    e->tid, (void *)e->queue, (now - e->start) / 1000000, e->commands, e->id, e->count, (int)e->result);
+            for (j = 0; j < e->count && j < ARRAY_SIZE(e->deps); j++)
+                INFO("GN-sync: #%"PRIu64" %c sem=%"PRIx64" value=%"PRIu64".\n",
+                        e->serial, e->deps[j].kind, (uint64_t)(uintptr_t)e->deps[j].sem, e->deps[j].value);
+        }
+    }
+    return NULL;
+}
+
 
 static inline bool vkd3d_swapchain_present_mode_parse(const char *string, VkPresentModeKHR *present_mode)
 {
@@ -158,6 +394,9 @@ struct platform_sleep_state
 struct dxgi_vk_swap_chain
 {
     IDXGIVkSwapChain2 IDXGIVkSwapChain_iface;
+    pthread_t gn_thread;
+    uint32_t gn_stop;
+    bool gn_started;
     struct d3d12_command_queue *queue;
 
     LONG refcount;
@@ -395,7 +634,7 @@ static void dxgi_vk_swap_chain_wait_acquire_semaphore(struct dxgi_vk_swap_chain 
     signal_info.value = ++chain->present.internal_blit_count;
 
     vk_queue = vkd3d_queue_acquire(chain->queue->vkd3d_queue);
-    vr = VK_CALL(vkQueueSubmit2(vk_queue, 1, &submit_info, VK_NULL_HANDLE));
+    vr = (gn_QueueSubmit2(vk_procs, __func__, vk_queue, 1, &submit_info, VK_NULL_HANDLE));
     if (vr < 0)
     {
         ERR("Failed to submit, vr %d\n", vr);
@@ -417,7 +656,7 @@ static void dxgi_vk_swap_chain_ensure_unsignaled_swapchain_fence(struct dxgi_vk_
     {
         if (chain->present.vk_swapchain_fences_signalled[index])
         {
-            vr = VK_CALL(vkWaitForFences(chain->queue->device->vk_device,
+            vr = (gn_WaitForFences(vk_procs, __func__, chain->queue->device->vk_device,
                     1, &chain->present.vk_swapchain_fences[index], VK_TRUE, UINT64_MAX));
 
             if (vr)
@@ -467,7 +706,7 @@ static void dxgi_vk_swap_chain_wait_semaphore(struct dxgi_vk_swap_chain *chain,
     wait_info.pSemaphores = &vk_timeline;
     wait_info.pValues = &value;
     wait_info.semaphoreCount = 1;
-    vr = VK_CALL(vkWaitSemaphores(chain->queue->device->vk_device, &wait_info, UINT64_MAX));
+    vr = (gn_WaitSemaphores(vk_procs, __func__, chain->queue->device->vk_device, &wait_info, UINT64_MAX));
     if (vr)
         ERR("Failed to wait for present semaphore, vr %d.\n", vr);
 }
@@ -545,6 +784,11 @@ static void dxgi_vk_swap_chain_cleanup_waiter_thread(struct dxgi_vk_swap_chain *
 {
     dxgi_vk_swap_chain_push_present_id(chain, 0, 0, 0, true);
     pthread_join(chain->wait_thread.thread, NULL);
+    if (chain->gn_started)
+    {
+        vkd3d_atomic_uint32_store_explicit(&chain->gn_stop, 1, vkd3d_memory_order_relaxed);
+        pthread_join(chain->gn_thread, NULL);
+    }
     pthread_mutex_destroy(&chain->wait_thread.lock);
     pthread_cond_destroy(&chain->wait_thread.cond);
     vkd3d_free(chain->wait_thread.wait_queue);
@@ -1684,7 +1928,7 @@ static void dxgi_vk_swap_chain_destroy_swapchain_in_present_task(struct dxgi_vk_
     {
         /* Best effort workaround. */
         vk_queue = vkd3d_queue_acquire(chain->queue->vkd3d_queue);
-        VK_CALL(vkQueueWaitIdle(vk_queue));
+        (gn_QueueWaitIdle(vk_procs, __func__, vk_queue));
         vkd3d_queue_release(chain->queue->vkd3d_queue);
     }
 
@@ -2355,7 +2599,7 @@ static void dxgi_vk_swap_chain_present_signal_blit_semaphore(struct dxgi_vk_swap
     submit_info.pSignalSemaphoreInfos = &signal_semaphore_info;
 
     vk_queue = vkd3d_queue_acquire(chain->queue->vkd3d_queue);
-    vr = VK_CALL(vkQueueSubmit2(vk_queue, 1, &submit_info, VK_NULL_HANDLE));
+    vr = (gn_QueueSubmit2(vk_procs, __func__, vk_queue, 1, &submit_info, VK_NULL_HANDLE));
     vkd3d_queue_release(chain->queue->vkd3d_queue);
 
     /* Mark frame boundary. */
@@ -2699,7 +2943,7 @@ static bool dxgi_vk_swap_chain_submit_blit(struct dxgi_vk_swap_chain *chain, uin
     submit_infos[1].signalSemaphoreInfoCount = 2;
     submit_infos[1].pSignalSemaphoreInfos = &signal_semaphore_info[1];
 
-    vr = VK_CALL(vkQueueSubmit2(vk_queue, ARRAY_SIZE(submit_infos), submit_infos, VK_NULL_HANDLE));
+    vr = (gn_QueueSubmit2(vk_procs, __func__, vk_queue, ARRAY_SIZE(submit_infos), submit_infos, VK_NULL_HANDLE));
     vkd3d_queue_release(chain->queue->vkd3d_queue);
     VKD3D_DEVICE_REPORT_FAULT_AND_BREADCRUMB_IF(chain->queue->device, vr == VK_ERROR_DEVICE_LOST, vr);
 
@@ -2794,7 +3038,7 @@ static VkResult dxgi_vk_swap_chain_try_acquire_next_image(struct dxgi_vk_swap_ch
     if (vr != VK_SUCCESS)
         return vr;
 
-    vr = VK_CALL(vkAcquireNextImageKHR(vk_device, chain->present.vk_swapchain, UINT64_MAX,
+    vr = (gn_AcquireNextImageKHR(vk_procs, __func__, vk_device, chain->present.vk_swapchain, UINT64_MAX,
             chain->present.vk_acquire_semaphore[semaphore_index], VK_NULL_HANDLE,
             &chain->present.current_backbuffer_index));
 
@@ -3092,7 +3336,7 @@ static void dxgi_vk_swap_chain_present_iteration(struct dxgi_vk_swap_chain *chai
 
     vk_queue = vkd3d_queue_acquire(chain->queue->vkd3d_queue);
     VKD3D_REGION_BEGIN(queue_present);
-    vr = VK_CALL(vkQueuePresentKHR(vk_queue, &present_info));
+    vr = (gn_QueuePresentKHR(vk_procs, __func__, vk_queue, &present_info));
     VKD3D_REGION_END(queue_present);
     vkd3d_queue_release(chain->queue->vkd3d_queue);
 
@@ -3624,12 +3868,12 @@ static void *dxgi_vk_swap_chain_wait_worker(void *chain_)
                     wait_info.sType = VK_STRUCTURE_TYPE_PRESENT_WAIT_2_INFO_KHR;
                     wait_info.presentId = entry.id;
                     wait_info.timeout = UINT64_MAX;
-                    VK_CALL(vkWaitForPresent2KHR(chain->queue->device->vk_device, chain->present.vk_swapchain,
+                    (gn_WaitForPresent2KHR(vk_procs, __func__, chain->queue->device->vk_device, chain->present.vk_swapchain,
                             &wait_info));
                 }
                 else
                 {
-                    VK_CALL(vkWaitForPresentKHR(chain->queue->device->vk_device, chain->present.vk_swapchain,
+                    (gn_WaitForPresentKHR(vk_procs, __func__, chain->queue->device->vk_device, chain->present.vk_swapchain,
                             entry.id, UINT64_MAX));
                 }
             }
@@ -3704,6 +3948,7 @@ static void *dxgi_vk_swap_chain_wait_worker(void *chain_)
 static HRESULT dxgi_vk_swap_chain_init_waiter_thread(struct dxgi_vk_swap_chain *chain)
 {
     char env[8];
+    char app[VKD3D_PATH_MAX];
 
     spinlock_init(&chain->frame_statistics.lock);
 
@@ -3723,6 +3968,13 @@ static HRESULT dxgi_vk_swap_chain_init_waiter_thread(struct dxgi_vk_swap_chain *
 
     if (vkd3d_get_env_var("VKD3D_SWAPCHAIN_DEBUG_LATENCY", env, sizeof(env)) && strcmp(env, "1") == 0)
         chain->debug_latency = true;
+
+    if (vkd3d_get_program_name(app) && !strcmp(app, "Cyberpunk2077.exe"))
+    {
+        chain->gn_started = !pthread_create(&chain->gn_thread, NULL, gn_watch, &chain->gn_stop);
+        if (chain->gn_started)
+            vkd3d_atomic_uint32_store_explicit(&gn_enabled, 1, vkd3d_memory_order_relaxed);
+    }
 
     return S_OK;
 }
@@ -4002,7 +4254,7 @@ void dxgi_vk_swap_chain_latency_sleep(struct dxgi_vk_swap_chain *chain)
 
         cookie = vkd3d_queue_timeline_trace_register_low_latency_sleep(
                 &chain->queue->device->queue_timeline_trace, chain->present.low_latency_sem_value);
-        VK_CALL(vkWaitSemaphores(chain->queue->device->vk_device, &sem_wait_info, UINT64_MAX));
+        (gn_WaitSemaphores(vk_procs, __func__, chain->queue->device->vk_device, &sem_wait_info, UINT64_MAX));
         vkd3d_queue_timeline_trace_complete_low_latency_sleep(
                 &chain->queue->device->queue_timeline_trace, cookie);
     }
