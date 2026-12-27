@@ -116,6 +116,24 @@ struct vkd3d_vk_device_procs
 };
 #undef DECLARE_VK_PFN
 
+VkResult gn_QueueSubmit2(const struct vkd3d_vk_device_procs *p, const char *site,
+        VkQueue queue, uint32_t count, const VkSubmitInfo2 *infos, VkFence fence);
+VkResult gn_WaitSemaphores(const struct vkd3d_vk_device_procs *p, const char *site,
+        VkDevice device, const VkSemaphoreWaitInfo *info, uint64_t timeout);
+VkResult gn_QueuePresentKHR(const struct vkd3d_vk_device_procs *p, const char *site,
+        VkQueue queue, const VkPresentInfoKHR *info);
+VkResult gn_WaitForPresentKHR(const struct vkd3d_vk_device_procs *p, const char *site,
+        VkDevice device, VkSwapchainKHR chain, uint64_t id, uint64_t timeout);
+VkResult gn_WaitForPresent2KHR(const struct vkd3d_vk_device_procs *p, const char *site,
+        VkDevice device, VkSwapchainKHR chain, const VkPresentWait2InfoKHR *info);
+VkResult gn_AcquireNextImageKHR(const struct vkd3d_vk_device_procs *p, const char *site,
+        VkDevice device, VkSwapchainKHR chain, uint64_t timeout, VkSemaphore sem, VkFence fence, uint32_t *index);
+VkResult gn_WaitForFences(const struct vkd3d_vk_device_procs *p, const char *site,
+        VkDevice device, uint32_t count, const VkFence *fences, VkBool32 all, uint64_t timeout);
+VkResult gn_QueueWaitIdle(const struct vkd3d_vk_device_procs *p, const char *site,
+        VkQueue queue);
+
+
 HRESULT hresult_from_errno(int rc);
 HRESULT hresult_from_vk_result(VkResult vr);
 HRESULT hresult_from_vkd3d_result(int vkd3d_result);

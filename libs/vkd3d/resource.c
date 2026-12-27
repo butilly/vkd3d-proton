@@ -3976,7 +3976,7 @@ static void d3d12_resource_wait_for_sparse_init(struct d3d12_resource *resource)
     semaphore_wait.pSemaphores = &resource->device->sparse_init_timeline;
     semaphore_wait.pValues = &resource->sparse.init_timeline_value;
 
-    if ((vr = VK_CALL(vkWaitSemaphores(resource->device->vk_device, &semaphore_wait, UINT64_MAX))))
+    if ((vr = (gn_WaitSemaphores(vk_procs, __func__, resource->device->vk_device, &semaphore_wait, UINT64_MAX))))
         ERR("Failed to wait for timeline semaphore, vr %d.\n", vr);
 }
 

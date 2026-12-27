@@ -269,13 +269,13 @@ void vkd3d_queue_drain(struct vkd3d_queue *queue, struct d3d12_device *device)
         submit_desc.signalSemaphoreInfoCount = 1;
         submit_desc.pSignalSemaphoreInfos = &signal_semaphore;
 
-        if ((vr = VK_CALL(vkQueueSubmit2(vk_queue, 1, &submit_desc, VK_NULL_HANDLE))) < 0)
+        if ((vr = (gn_QueueSubmit2(vk_procs, __func__, vk_queue, 1, &submit_desc, VK_NULL_HANDLE))) < 0)
             ERR("Failed to submit queue(s), vr %d.\n", vr);
     }
 
     if (vr == VK_SUCCESS)
     {
-        if ((VK_CALL(vkQueueWaitIdle(vk_queue))))
+        if (((gn_QueueWaitIdle(vk_procs, __func__, vk_queue))))
             WARN("Failed to wait for queue, vr %d.\n", vr);
     }
 
@@ -649,7 +649,7 @@ static void vkd3d_wait_for_gpu_timeline_semaphore(struct vkd3d_fence_worker *wor
         if (VKD3D_CONFIG_FLAG_IS_SET(BREADCRUMBS) || VKD3D_CONFIG_FLAG_IS_SET(FAULT))
             timeout = 5000000000ull;
 
-        vr = VK_CALL(vkWaitSemaphores(device->vk_device, &wait_info, timeout));
+        vr = (gn_WaitSemaphores(vk_procs, __func__, device->vk_device, &wait_info, timeout));
 
         if (vr == VK_SUCCESS && fence->fence_info.vk_semaphore == queue->vkd3d_queue->submission_timeline)
             vkd3d_queue_update_observed_cpu_timeline(queue->vkd3d_queue, fence->fence_info.vk_semaphore_value);
@@ -1860,7 +1860,7 @@ static void *vkd3d_shared_fence_worker_main(void *userdata)
         pthread_mutex_unlock(&fence->mutex);
 
         completed_value++;
-        vr = VK_CALL(vkWaitSemaphores(fence->device->vk_device, &wait_info, 10000000ull));
+        vr = (gn_WaitSemaphores(vk_procs, __func__, fence->device->vk_device, &wait_info, 10000000ull));
         if (vr != VK_SUCCESS && vr != VK_TIMEOUT)
         {
             ERR("Failed to wait for semaphore, error %d.\n", vr);
@@ -1944,7 +1944,7 @@ static HRESULT d3d12_shared_fence_set_native_sync_handle_on_completion_explicit(
         wait_info.pSemaphores = &fence->timeline_semaphore;
         wait_info.pValues = &value;
 
-        if ((vr = VK_CALL(vkWaitSemaphores(fence->device->vk_device, &wait_info, UINT64_MAX))))
+        if ((vr = (gn_WaitSemaphores(vk_procs, __func__, fence->device->vk_device, &wait_info, UINT64_MAX))))
         {
             ERR("Failed to wait on shared fence, vr %d.\n", vr);
             return E_FAIL;
@@ -24646,7 +24646,7 @@ static void d3d12_command_queue_flush_waiters(struct d3d12_command_queue *comman
         submit_info.signalSemaphoreInfoCount = 1;
         submit_info.pSignalSemaphoreInfos = &signal_semaphore;
 
-        if ((vr = VK_CALL(vkQueueSubmit2(vk_queue, 1, &submit_info, VK_NULL_HANDLE))))
+        if ((vr = (gn_QueueSubmit2(vk_procs, __func__, vk_queue, 1, &submit_info, VK_NULL_HANDLE))))
             ERR("Failed to submit semaphore waits, vr %d.\n", vr);
 
         if (vr == VK_SUCCESS && (wait_flags & VKD3D_WAIT_SEMAPHORES_SERIALIZING))
@@ -24672,7 +24672,7 @@ static void d3d12_command_queue_wait_idle(struct d3d12_command_queue *command_qu
     semaphore_wait.pSemaphores = &command_queue->vkd3d_queue->submission_timeline;
     semaphore_wait.pValues = &command_queue->last_submission_timeline_value;
 
-    if ((vr = VK_CALL(vkWaitSemaphores(command_queue->device->vk_device, &semaphore_wait, UINT64_MAX))))
+    if ((vr = (gn_WaitSemaphores(vk_procs, __func__, command_queue->device->vk_device, &semaphore_wait, UINT64_MAX))))
         ERR("Failed to wait for virtual queue idle, vr %d.\n", vr);
 }
 
@@ -24747,7 +24747,7 @@ static void d3d12_command_queue_wait(struct d3d12_command_queue *command_queue,
         wait_info.pValues = &fence_value.vk_semaphore_value;
 
         cookie = vkd3d_queue_timeline_trace_register_generic_region(&fence->device->queue_timeline_trace, "CPU WAIT");
-        if ((vr = VK_CALL(vkWaitSemaphores(command_queue->device->vk_device, &wait_info, UINT64_MAX))))
+        if ((vr = (gn_WaitSemaphores(vk_procs, __func__, command_queue->device->vk_device, &wait_info, UINT64_MAX))))
             ERR("Failed to wait for timeline semaphore, vr %d.\n", vr);
         vkd3d_queue_timeline_trace_complete_execute(&fence->device->queue_timeline_trace, &command_queue->fence_worker, cookie);
     }
@@ -24823,7 +24823,7 @@ static void d3d12_command_queue_wait_shared(struct d3d12_command_queue *command_
     wait_info.pSemaphores = &fence->timeline_semaphore;
     wait_info.semaphoreCount = 1;
     wait_info.pValues = &value;
-    vr = VK_CALL(vkWaitSemaphores(device->vk_device, &wait_info, UINT64_MAX));
+    vr = (gn_WaitSemaphores(vk_procs, __func__, device->vk_device, &wait_info, UINT64_MAX));
     VKD3D_DEVICE_REPORT_FAULT_AND_BREADCRUMB_IF(device, vr == VK_ERROR_DEVICE_LOST, vr);
 }
 
@@ -24864,7 +24864,7 @@ static void d3d12_command_queue_signal_shared(struct d3d12_command_queue *comman
     submit_info.signalSemaphoreInfoCount = 1;
     submit_info.pSignalSemaphoreInfos = &signal_semaphore_info;
 
-    vr = VK_CALL(vkQueueSubmit2(vk_queue, 1, &submit_info, VK_NULL_HANDLE));
+    vr = (gn_QueueSubmit2(vk_procs, __func__, vk_queue, 1, &submit_info, VK_NULL_HANDLE));
 
     if (vr == VK_SUCCESS)
     {
@@ -24874,7 +24874,7 @@ static void d3d12_command_queue_signal_shared(struct d3d12_command_queue *comman
         signal_semaphore_info.value = vkd3d_queue->submission_timeline_count;
         signal_semaphore_info.semaphore = vkd3d_queue->submission_timeline;
 
-        vr = VK_CALL(vkQueueSubmit2(vk_queue, 1, &submit_info, VK_NULL_HANDLE));
+        vr = (gn_QueueSubmit2(vk_procs, __func__, vk_queue, 1, &submit_info, VK_NULL_HANDLE));
         command_queue->last_submission_timeline_value = vkd3d_queue->submission_timeline_count;
     }
 
@@ -25019,7 +25019,7 @@ static void d3d12_command_queue_transition_pool_wait(struct d3d12_command_queue_
     wait_info.pSemaphores = &pool->timeline;
     wait_info.semaphoreCount = 1;
     wait_info.pValues = &value;
-    vr = VK_CALL(vkWaitSemaphores(device->vk_device, &wait_info, ~(uint64_t)0));
+    vr = (gn_WaitSemaphores(vk_procs, __func__, device->vk_device, &wait_info, ~(uint64_t)0));
     VKD3D_DEVICE_REPORT_FAULT_AND_BREADCRUMB_IF(device, vr == VK_ERROR_DEVICE_LOST, vr);
 }
 
@@ -25236,14 +25236,14 @@ static VkResult d3d12_command_queue_submit_split_locked(struct d3d12_device *dev
                 split_submission.waitSemaphoreInfoCount =
                         cmd_index == 0 ? input_submission->waitSemaphoreInfoCount : 0;
 
-                if ((vr = VK_CALL(vkQueueSubmit2(vk_queue, 1, &split_submission, VK_NULL_HANDLE))) < 0)
+                if ((vr = (gn_QueueSubmit2(vk_procs, __func__, vk_queue, 1, &split_submission, VK_NULL_HANDLE))) < 0)
                 {
                     ERR("Failed to submit queue(s), vr %d.\n", vr);
                     return vr;
                 }
             }
         }
-        else if ((vr = VK_CALL(vkQueueSubmit2(vk_queue, 1, input_submission, VK_NULL_HANDLE))) < 0)
+        else if ((vr = (gn_QueueSubmit2(vk_procs, __func__, vk_queue, 1, input_submission, VK_NULL_HANDLE))) < 0)
         {
             ERR("Failed to submit queue(s), vr %d.\n", vr);
             return vr;
@@ -25265,7 +25265,7 @@ static void d3d12_command_queue_wait_staggered_submission(struct d3d12_command_q
     wait_info.pSemaphores = &command_queue->vkd3d_queue->submission_timeline;
     wait_info.pValues = &command_queue->last_submission_timeline_value;
 
-    if ((vr = VK_CALL(vkWaitSemaphores(command_queue->device->vk_device, &wait_info, UINT64_MAX))))
+    if ((vr = (gn_WaitSemaphores(vk_procs, __func__, command_queue->device->vk_device, &wait_info, UINT64_MAX))))
         ERR("Failed to wait for semaphore, vr %d.\n", vr);
 }
 
@@ -25589,7 +25589,7 @@ static void d3d12_command_queue_execute(struct d3d12_command_queue *command_queu
             vr = d3d12_command_queue_submit_split_locked(command_queue->device, vk_queue,
                     num_submits, submit_desc);
         }
-        else if ((vr = VK_CALL(vkQueueSubmit2(vk_queue, num_submits, submit_desc, VK_NULL_HANDLE))) < 0)
+        else if ((vr = (gn_QueueSubmit2(vk_procs, __func__, vk_queue, num_submits, submit_desc, VK_NULL_HANDLE))) < 0)
         {
             ERR("Failed to submit queue(s), vr %d.\n", vr);
         }
@@ -26572,7 +26572,7 @@ void vkd3d_release_vk_queue(ID3D12CommandQueue *queue)
     submit_info.signalSemaphoreInfoCount = 1;
     submit_info.pSignalSemaphoreInfos = &semaphore_info;
 
-    vr = VK_CALL(vkQueueSubmit2(d3d12_queue->vkd3d_queue->vk_queue, 1, &submit_info, VK_NULL_HANDLE));
+    vr = (gn_QueueSubmit2(vk_procs, __func__, d3d12_queue->vkd3d_queue->vk_queue, 1, &submit_info, VK_NULL_HANDLE));
     VKD3D_DEVICE_REPORT_FAULT_AND_BREADCRUMB_IF(d3d12_queue->device, vr == VK_ERROR_DEVICE_LOST, vr);
 
     d3d12_queue->last_submission_timeline_value = semaphore_info.value;
