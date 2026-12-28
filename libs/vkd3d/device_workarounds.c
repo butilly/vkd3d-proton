@@ -1260,7 +1260,8 @@ void d3d12_device_init_workarounds(struct d3d12_device *device)
              strstr(device->device_info.vulkan_1_2_properties.driverInfo, "rutabaga") ||
              strstr(device->device_info.properties2.properties.deviceName, "Rutabaga")))
     {
-        INFO("Splitting Rutabaga command buffer submissions.\n");
+        /* Keep one buffer per submit without throttling virtual queues on the host. */
+        INFO("Splitting Rutabaga command buffer submissions without staggered waits.\n");
         device->workarounds.tiler_suspend_resume = false;
         device->workarounds.split_command_buffers = true;
     }
