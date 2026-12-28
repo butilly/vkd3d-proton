@@ -34,7 +34,8 @@ enum vkd3d_application_feature_override
     VKD3D_APPLICATION_FEATURE_RDNA1_COMPATIBILITY = 1 << 5,
     VKD3D_APPLICATION_FEATURE_ASSUMES_STRICT_BYTE_ADDRESS_WRAP = 1 << 6,
     VKD3D_APPLICATION_FEATURE_BROKEN_WAVE128_REQUESTS = 1 << 7,
-    VKD3D_APPLICATION_FEATURE_REQUIRES_MIN16_DENORMS = 1 << 8
+    VKD3D_APPLICATION_FEATURE_REQUIRES_MIN16_DENORMS = 1 << 8,
+    VKD3D_APPLICATION_FEATURE_SPLIT_RUTABAGA_SUBMITS = 1 << 9
 };
 
 static enum vkd3d_application_feature_override vkd3d_application_feature_override;
@@ -91,7 +92,8 @@ static const struct vkd3d_instance_application_meta application_override[] = {
      * leading to bad performance in some cases. Currently only affects Proton-GE which ships amdxc64.dll shim by default.
      * The workaround is obsolete how however, since Mesa does not enable anti-lag by default,
      * and it will not be enabled by default until it's confirmed to be rock solid. */
-    { VKD3D_STRING_COMPARE_EXACT, "Cyberpunk2077.exe", VKD3D_CONFIG_FLAG_STATIC(ALLOW_SBT_COLLECTION) },
+    { VKD3D_STRING_COMPARE_EXACT, "Cyberpunk2077.exe", VKD3D_CONFIG_FLAG_STATIC(ALLOW_SBT_COLLECTION),
+        VKD3D_CONFIG_FLAGS_NONE, VKD3D_APPLICATION_FEATURE_SPLIT_RUTABAGA_SUBMITS },
     /* Control (870780). Control fails to detect DXR if 1.1 is exposed. */
     { VKD3D_STRING_COMPARE_EXACT, "Control_DX12.exe", VKD3D_CONFIG_FLAGS_NONE, VKD3D_CONFIG_FLAGS_NONE, VKD3D_APPLICATION_FEATURE_LIMIT_DXR_1_0 },
     /* Hellblade: Senua's Sacrifice (414340). Enables RT by default if supported which is ... jarring and particularly jarring on Deck. */
@@ -1249,6 +1251,19 @@ void d3d12_device_init_workarounds(struct d3d12_device *device)
         device->workarounds.tiler_suspend_resume = true;
     if (vkd3d_debug_control_get_behavior_flags() & VKD3D_DEBUG_CONTROL_BEHAVIOR_DISABLE_SUSPEND_RESUME)
         device->workarounds.tiler_suspend_resume = false;
+
+    /* Keep suspended render passes within one submit. Rutabaga can expose a wrapped device name. */
+    if ((vkd3d_application_feature_override & VKD3D_APPLICATION_FEATURE_SPLIT_RUTABAGA_SUBMITS) &&
+            !VKD3D_CONFIG_FLAG_IS_SET(SKIP_DRIVER_WORKAROUNDS) &&
+            device->device_info.properties2.properties.vendorID == VKD3D_VENDOR_ID_QUALCOMM &&
+            (strstr(device->device_info.vulkan_1_2_properties.driverName, "rutabaga") ||
+             strstr(device->device_info.vulkan_1_2_properties.driverInfo, "rutabaga") ||
+             strstr(device->device_info.properties2.properties.deviceName, "Rutabaga")))
+    {
+        INFO("Splitting Rutabaga command buffer submissions.\n");
+        device->workarounds.tiler_suspend_resume = false;
+        device->workarounds.split_command_buffers = true;
+    }
 
     /* Having to split render passes when there is a mismatch in load-store ops is unfortunate.
      * Be spec correct by default, and go a bit out of spec if we know the drivers are sensible. */

@@ -2960,7 +2960,7 @@ static void dxgi_vk_swap_chain_present_iteration(struct dxgi_vk_swap_chain *chai
     uint32_t swapchain_index;
     bool pacing_should_wait;
     bool use_present_id;
-    VkResult vk_result;
+    VkResult vk_result = VK_SUCCESS;
     VkQueue vk_queue;
     VkResult vr;
 
