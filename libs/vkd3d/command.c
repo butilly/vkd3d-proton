@@ -3745,7 +3745,17 @@ static void d3d12_command_list_resolve_transfer_waw(struct d3d12_command_list *l
 
     if (list->transfer_batch.tracked_copy_buffer_count || list->transfer_batch.tracked_copy_texture_count)
     {
-        assert(list->transfer_batch.vk_stages != 0);
+        if (!list->transfer_batch.vk_stages)
+        {
+            /* Keep the WAW barrier even if we lost the stage mask. Buffers only
+             * need COPY, but images on graphics queues may also be resolves. */
+            FIXME_ONCE("Recovering missing transfer stages for %u buffers and %u textures, queue flags %#x.\n",
+                    list->transfer_batch.tracked_copy_buffer_count,
+                    list->transfer_batch.tracked_copy_texture_count, list->vk_queue_flags);
+            list->transfer_batch.vk_stages = VK_PIPELINE_STAGE_2_COPY_BIT;
+            if (list->transfer_batch.tracked_copy_texture_count && (list->vk_queue_flags & VK_QUEUE_GRAPHICS_BIT))
+                list->transfer_batch.vk_stages |= VK_PIPELINE_STAGE_2_RESOLVE_BIT;
+        }
 
         d3d12_command_list_check_end_of_command_list_cleanup(list);
 
