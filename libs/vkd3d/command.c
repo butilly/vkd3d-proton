@@ -25584,7 +25584,7 @@ static void d3d12_command_queue_execute(struct d3d12_command_queue *command_queu
                 WARN("Performing a fallback copy queue submit. Bad perf :(\n");
             }
         }
-        else if (exec->split_submission)
+        else if (exec->split_submission || command_queue->device->workarounds.split_command_buffers)
         {
             vr = d3d12_command_queue_submit_split_locked(command_queue->device, vk_queue,
                     num_submits, submit_desc);
