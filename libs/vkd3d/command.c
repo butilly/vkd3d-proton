@@ -24339,7 +24339,7 @@ static bool d3d12_command_queue_needs_cpu_waits(struct d3d12_command_queue *comm
     bool ret = false;
     unsigned int i;
 
-    if (VKD3D_CONFIG_FLAG_IS_SET(NO_STAGGERED_SUBMIT))
+    if (VKD3D_CONFIG_FLAG_IS_SET(NO_STAGGERED_SUBMIT) || command_queue->device->workarounds.split_command_buffers)
         return false;
 
     pthread_mutex_lock(&command_queue->vkd3d_queue->command_queue_mutex);
@@ -25276,7 +25276,7 @@ static bool d3d12_command_queue_needs_staggered_submissions(struct d3d12_command
     bool ret = false;
     unsigned int i;
 
-    if (VKD3D_CONFIG_FLAG_IS_SET(NO_STAGGERED_SUBMIT))
+    if (VKD3D_CONFIG_FLAG_IS_SET(NO_STAGGERED_SUBMIT) || command_queue->device->workarounds.split_command_buffers)
         return false;
 
     /* Cannot meaningfully stagger submits if we're doing suspend resume style render passes. */
@@ -25584,7 +25584,7 @@ static void d3d12_command_queue_execute(struct d3d12_command_queue *command_queu
                 WARN("Performing a fallback copy queue submit. Bad perf :(\n");
             }
         }
-        else if (exec->split_submission)
+        else if (exec->split_submission || command_queue->device->workarounds.split_command_buffers)
         {
             vr = d3d12_command_queue_submit_split_locked(command_queue->device, vk_queue,
                     num_submits, submit_desc);
