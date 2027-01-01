@@ -247,6 +247,10 @@ static const struct vkd3d_shader_quirk_info ue4_quirks = {
     ue4_hashes, ARRAY_SIZE(ue4_hashes), 0,
 };
 
+static const struct vkd3d_shader_quirk_info sigilfarer_quirks = {
+    ue4_hashes, ARRAY_SIZE(ue4_hashes), VKD3D_SHADER_QUIRK_CLAMP_WAVE_SIZE_TO_THREAD_GROUP32,
+};
+
 static const struct vkd3d_shader_quirk_info f1_2019_2020_quirks = {
     NULL, 0, VKD3D_SHADER_QUIRK_FORCE_TGSM_BARRIERS,
 };
@@ -725,6 +729,7 @@ static const struct vkd3d_shader_quirk_meta application_shader_quirks[] = {
     /* ACE COMBAT 8 (2288340) */
     { VKD3D_STRING_COMPARE_APPID, "2288340", &ac8_quirks },
     /* Unreal Engine 4 */
+    { VKD3D_STRING_COMPARE_EXACT, "Sigilfarer-Win64-Shipping.exe", &sigilfarer_quirks },
     { VKD3D_STRING_COMPARE_ENDS_WITH, "-Shipping.exe", &ue4_quirks },
     { VKD3D_STRING_COMPARE_NEVER, NULL, NULL },
 };
