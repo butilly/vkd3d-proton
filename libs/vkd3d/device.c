@@ -10835,6 +10835,12 @@ bool d3d12_device_validate_shader_meta(struct d3d12_device *device, const struct
             bool allowed_edge_case = (meta->flags & VKD3D_SHADER_META_FLAG_ALLOW_WAVE32) &&
                 meta->cs_wave_size_min == 32 && device->d3d12_caps.options1.WaveLaneCountMin > 32;
 
+            if (meta->cs_wave_size_min == 32 && meta->cs_wave_size_max == 32 &&
+                    (device->workarounds.quirks.global_quirks & VKD3D_SHADER_QUIRK_CLAMP_WAVE_SIZE_TO_THREAD_GROUP32))
+                WARN("Wave32 shader %016"PRIx64" group %ux%ux%u: %s.\n", meta->hash,
+                        meta->cs_workgroup_size[0], meta->cs_workgroup_size[1], meta->cs_workgroup_size[2],
+                        allowed_edge_case ? "single-wave clamp" : "rejected");
+
             if (!allowed_edge_case)
             {
                 ERR("Required WaveSize range [%u, %u], but supported range is [%u, %u].\n",
