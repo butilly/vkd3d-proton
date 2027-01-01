@@ -10740,7 +10740,14 @@ bool d3d12_device_validate_shader_meta(struct d3d12_device *device, const struct
     if ((meta->flags & VKD3D_SHADER_META_FLAG_USES_NATIVE_16BIT_OPERATIONS) &&
         !d3d12_device_supports_16bit_shader_ops(device, true))
     {
-        WARN("Attempting to use 16-bit operations in shader %016"PRIx64", but this is not supported.\n", meta->hash);
+        WARN("Attempting to use 16-bit operations in shader %016"PRIx64", but this is not supported. "
+                "float16 %u, int16 %u, storage16 %u, alignment %"PRIu64", WaveSize [%u, %u], group %ux%ux%u.\n",
+                meta->hash, device->device_info.vulkan_1_2_features.shaderFloat16,
+                device->device_info.features2.features.shaderInt16,
+                device->device_info.vulkan_1_1_features.storageBuffer16BitAccess,
+                device->device_info.properties2.properties.limits.minStorageBufferOffsetAlignment,
+                meta->cs_wave_size_min, meta->cs_wave_size_max,
+                meta->cs_workgroup_size[0], meta->cs_workgroup_size[1], meta->cs_workgroup_size[2]);
         return false;
     }
 
@@ -10837,7 +10844,8 @@ bool d3d12_device_validate_shader_meta(struct d3d12_device *device, const struct
 
             if (!allowed_edge_case)
             {
-                ERR("Required WaveSize range [%u, %u], but supported range is [%u, %u].\n",
+                ERR("Shader %016"PRIx64" group %ux%ux%u: Required WaveSize range [%u, %u], but supported range is [%u, %u].\n",
+                        meta->hash, meta->cs_workgroup_size[0], meta->cs_workgroup_size[1], meta->cs_workgroup_size[2],
                         meta->cs_wave_size_min, meta->cs_wave_size_max,
                         device->d3d12_caps.options1.WaveLaneCountMin,
                         device->d3d12_caps.options1.WaveLaneCountMax);
